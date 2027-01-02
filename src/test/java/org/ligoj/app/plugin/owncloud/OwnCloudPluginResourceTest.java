@@ -83,10 +83,25 @@ class OwnCloudPluginResourceTest extends AbstractServerTest {
 
 	@Test
 	void getLastVersion() {
-		// For sample 9.1.0
-		final int length = resource.getLastVersion().length();
-		Assertions.assertTrue(length > 4);
-		Assertions.assertTrue(length < 10);
+		httpServer.stubFor(get(urlEqualTo("/repos/owncloud/core/releases/latest")).willReturn(
+				aResponse().withStatus(HttpStatus.SC_OK).withBody("{\"id\":1,\"tag_name\":\"v10.16.8\",\"name\":\"ownCloud\"}")));
+		httpServer.start();
+		Assertions.assertEquals("10.16.8", newPublicResource().getLastVersion());
+	}
+
+	@Test
+	void getLastVersionNotAvailable() {
+		httpServer.start();
+		Assertions.assertNull(newPublicResource().getLastVersion());
+	}
+
+	/**
+	 * Return a resource reading the last version from the mock server.
+	 */
+	private OwnCloudPluginResource newPublicResource() {
+		final var publicResource = new OwnCloudPluginResource();
+		publicResource.publicServer = "http://localhost:" + MOCK_PORT;
+		return publicResource;
 	}
 
 	@Test

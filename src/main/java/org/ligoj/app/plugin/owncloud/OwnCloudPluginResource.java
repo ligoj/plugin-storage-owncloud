@@ -36,8 +36,6 @@ import java.util.Map;
 @Produces(MediaType.APPLICATION_JSON)
 public class OwnCloudPluginResource extends AbstractToolPluginResource implements StorageServicePlugin {
 
-	private static final String VERSION_TAG = "<h3>Version";
-
 	/**
 	 * Plug-in key.
 	 */
@@ -51,8 +49,8 @@ public class OwnCloudPluginResource extends AbstractToolPluginResource implement
 	/**
 	 * Public server URL used to fetch the last available version of the product.
 	 */
-	@Value("${service-storage-owncloud-server:https://owncloud.org}")
-	private String publicServer;
+	@Value("${service-storage-owncloud-server:https://api.github.com}")
+	protected String publicServer;
 
 	/**
 	 * OwnCloud username able to connect to instance.
@@ -137,14 +135,21 @@ public class OwnCloudPluginResource extends AbstractToolPluginResource implement
 	}
 
 	/**
+	 * Read a property of a JSON object. The other properties are ignored.
+	 */
+	private <T> T readProperty(final String json, final String property, final Class<T> type) {
+		final var mapper = new ObjectMapper();
+		return mapper.treeToValue(mapper.readTree(json).path(property), type);
+	}
+
+	/**
 	 * Return all OwnCloud directories without limit.
 	 */
 	private List<SharedDirectory> getDirectories(final Map<String, String> parameters) {
-		return new ObjectMapper()
-				.readValue(Strings.CS.removeEnd(Strings.CS.removeStart(StringUtils.defaultIfEmpty(
-						getResource(parameters, "ocs/v1.php/apps/files_sharing/api/v1/shares?format=json"),
-						"{\"ocs\":{\"data\":[]}}"), "{\"ocs\":"), "}"), SharedDirectories.class)
-				.getData().stream().filter(d -> "folder".equals(d.getType())).distinct().toList();
+		return readProperty(StringUtils.defaultIfEmpty(
+				getResource(parameters, "ocs/v1.php/apps/files_sharing/api/v1/shares?format=json"),
+				"{\"ocs\":{\"data\":[]}}"), "ocs", SharedDirectories.class).getData().stream()
+				.filter(d -> "folder".equals(d.getType())).distinct().toList();
 	}
 
 	/**
@@ -163,12 +168,10 @@ public class OwnCloudPluginResource extends AbstractToolPluginResource implement
 		// The, get the directory size from the content's size
 		final String path = "index.php/apps/files/ajax/list.php?dir="
 				+ new URI("http", sharedDirectory.getPath(), "").toURL().getPath();
-		final String files = Strings.CS.removeEnd(Strings.CS.removeStart(
-						StringUtils.defaultIfEmpty(getResource(parameters, path), "{\"data\":{\"files\":[]}}"), "{\"data\":"),
-				"}");
+		final String files = StringUtils.defaultIfEmpty(getResource(parameters, path), "{\"data\":{\"files\":[]}}");
 		final Directory directory = new Directory();
 		NamedBean.copy(sharedDirectory, directory);
-		directory.setSize(new ObjectMapper().readValue(files, Directories.class).getFiles().stream()
+		directory.setSize(readProperty(files, "data", Directories.class).getFiles().stream()
 				.mapToLong(Directory::getSize).sum());
 		return directory;
 	}
@@ -208,11 +211,11 @@ public class OwnCloudPluginResource extends AbstractToolPluginResource implement
 
 	@Override
 	public String getLastVersion() {
+		// Get the latest server release from the GitHub repository
 		try (CurlProcessor curl = new CurlProcessor()) {
-			final String changelog = StringUtils.defaultIfEmpty(curl.get(publicServer + "/changelog/"), VERSION_TAG);
-			final int start = Math.min(Math.max(changelog.indexOf(VERSION_TAG), 0) + VERSION_TAG.length(),
-					changelog.length());
-			return changelog.substring(start, Math.max(changelog.indexOf('<', start), start));
+			final String release = StringUtils
+					.defaultIfEmpty(curl.get(publicServer + "/repos/owncloud/core/releases/latest"), "{}");
+			return Strings.CS.removeStart(new ObjectMapper().readTree(release).path("tag_name").asString(null), "v");
 		}
 	}
 
